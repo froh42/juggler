@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"sort"
 	"strings"
+	"time"
 
 	provider "juggler/cmd/juggler/providers/registry"
 	"juggler/cmd/juggler/providers/utils"
@@ -24,6 +25,31 @@ import (
 	"github.com/openai/openai-go/v3/responses"
 	"github.com/openai/openai-go/v3/shared"
 )
+
+// isRetryableError reports whether err is a transient HTTP error that merits
+// an automatic retry (5xx server errors, 429 rate limits, 503 unavailable).
+func isRetryableError(err error) bool {
+	var apiErr *openai.Error
+	if errors.As(err, &apiErr) {
+		switch apiErr.StatusCode {
+		case http.StatusTooManyRequests, // 429
+			http.StatusBadGateway,         // 502
+			http.StatusServiceUnavailable, // 503
+			http.StatusGatewayTimeout:     // 504
+			return true
+		default:
+			return apiErr.StatusCode >= 500 && apiErr.StatusCode < 600
+		}
+	}
+	// Fallback: check raw error text for status codes some providers embed
+	errMsg := err.Error()
+	return strings.Contains(errMsg, "429") ||
+		strings.Contains(errMsg, "500") ||
+		strings.Contains(errMsg, "502") ||
+		strings.Contains(errMsg, "503") ||
+		strings.Contains(errMsg, "504") ||
+		strings.Contains(errMsg, "rate limit")
+}
 
 // extraStringField pulls a string value out of an SDK ExtraFields map — the
 // catch-all for JSON keys the typed struct doesn't model. Reasoning models on
@@ -1049,19 +1075,42 @@ func transformMessages(messages []provider.Message, useDeveloperRole, echoReason
 // Unexported because the Conversation handle (conversation.go) is the
 // public entry point; this is the per-call implementation.
 func (c *Client) streamMessage(ctx context.Context, req provider.MessageRequest, callback provider.StructuredStreamCallback) (*provider.StreamResult, error) {
-	var result *provider.StreamResult
-	var err error
+	const maxRetries = 6
 
-	if c.usesResponsesAPI() {
-		result, err = c.streamMessageResponses(ctx, req, callback)
-	} else {
-		result, err = c.streamMessageChatCompletions(ctx, req, callback)
+	var lastErr error
+	for attempt := 0; attempt <= maxRetries; attempt++ {
+		if attempt > 0 {
+			// Exponential backoff: 1s, 2s, 4s
+			delay := time.Duration(1<<(attempt-1)) * time.Second
+			jlog.Debug("Retrying request (attempt %d/%d) after %v", attempt+1, maxRetries+1, delay)
+			select {
+			case <-time.After(delay):
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			}
+		}
+
+		var result *provider.StreamResult
+		var err error
+
+		if c.usesResponsesAPI() {
+			result, err = c.streamMessageResponses(ctx, req, callback)
+		} else {
+			result, err = c.streamMessageChatCompletions(ctx, req, callback)
+		}
+
+		if err == nil {
+			return result, nil
+		}
+
+		lastErr = err
+		if !isRetryableError(err) {
+			return nil, c.enhanceError(err)
+		}
+		jlog.Debug("Retryable error (attempt %d/%d): %v", attempt+1, maxRetries+1, err)
 	}
 
-	if err != nil {
-		return nil, c.enhanceError(err)
-	}
-	return result, nil
+	return nil, c.enhanceError(lastErr)
 }
 
 // streamMessageChatCompletions streams using the Chat Completions API
