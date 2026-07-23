@@ -311,7 +311,7 @@ function maybeAutoCompact(c) {
     const txnId = findLastAssistantTxnId(root?.items);
     if (!txnId) return;
 
-    const budget = Number(root?.contextWindow) || 0;
+    const budget = Number(c.contextWindow) || 0;
     if (budget <= 0) return;
 
     // Don't compact mid-turn — wait for the worker to settle so the
