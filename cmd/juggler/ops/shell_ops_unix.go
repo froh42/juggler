@@ -15,8 +15,8 @@ import (
 // newShellCmd builds the command that runs an approved shell string through a
 // POSIX shell. On Unix that shell is the local `sh` — the same syntax the
 // command-approval analyser tokenises.
-func newShellCmd(ctx context.Context, command string) *exec.Cmd {
-	return exec.CommandContext(ctx, "sh", "-c", command)
+func newShellCmd(ctx context.Context) *exec.Cmd {
+	return exec.CommandContext(ctx, "sh")
 }
 
 // newPythonCmd builds the command that runs Python with the program supplied

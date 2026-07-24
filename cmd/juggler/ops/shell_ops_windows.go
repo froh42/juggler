@@ -58,7 +58,7 @@ var winShell = sync.OnceValue(resolveWinPOSIX)
 func resolveWinPOSIX() winPOSIX {
 	if wslUsable() {
 		return winPOSIX{
-			shell:  []string{"wsl.exe", "-e", "sh", "-c"},
+			shell:  []string{"wsl.exe", "-e", "sh"},
 			python: []string{"wsl.exe", "-e", "python3", "-"},
 		}
 	}
@@ -70,7 +70,7 @@ func resolveWinPOSIX() winPOSIX {
 
 	// Fall back to a Git-for-Windows POSIX shell for command execution.
 	if sh := findGitBashShell(); sh != "" {
-		res.shell = []string{sh, "-c"}
+		res.shell = []string{sh}
 		res.shellErr = nil
 	}
 
@@ -173,8 +173,8 @@ func statIsFile(p string) bool {
 // newShellCmd builds the command that runs an approved shell string through the
 // resolved POSIX shell (see the package-level comment). When none is available,
 // it returns a command whose Start reports a clear, actionable error.
-func newShellCmd(ctx context.Context, command string) *exec.Cmd {
-	return shellCmdFrom(ctx, winShell(), command)
+func newShellCmd(ctx context.Context) *exec.Cmd {
+	return shellCmdFrom(ctx, winShell())
 }
 
 // newPythonCmd builds the command that runs Python with the program supplied on
@@ -187,12 +187,11 @@ func newPythonCmd(ctx context.Context) *exec.Cmd {
 // shellCmdFrom / pythonCmdFrom build the *exec.Cmd from an already-resolved
 // toolchain. Split out from the memoised newShellCmd/newPythonCmd so the
 // no-shell-available branch is testable without depending on the host.
-func shellCmdFrom(ctx context.Context, p winPOSIX, command string) *exec.Cmd {
+func shellCmdFrom(ctx context.Context, p winPOSIX) *exec.Cmd {
 	if p.shell == nil {
 		return &exec.Cmd{Err: p.shellErr}
 	}
-	argv := append(append([]string{}, p.shell...), command)
-	return exec.CommandContext(ctx, argv[0], argv[1:]...)
+	return exec.CommandContext(ctx, p.shell[0], p.shell[1:]...)
 }
 
 func pythonCmdFrom(ctx context.Context, p winPOSIX) *exec.Cmd {

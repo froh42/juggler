@@ -190,10 +190,11 @@ func TestShellEnvironmentIsolation(t *testing.T) {
 	}
 }
 
-// TestNewlineNormalization ensures newlines in commands are normalized before execution
-func TestNewlineNormalization(t *testing.T) {
+// TestMultilineCommandExecution ensures multiline commands work correctly
+// via stdin piping (each line is a separate command in the script).
+func TestMultilineCommandExecution(t *testing.T) {
 	if runtime.GOOS == "windows" {
-		t.Skip("Unix-only test: Windows echo outputs \\r\\n and cmd.exe && semantics differ")
+		t.Skip("Unix-only test")
 	}
 	projectDir := helpers.CreateTempDir(t)
 	defer os.RemoveAll(projectDir)
@@ -201,34 +202,39 @@ func TestNewlineNormalization(t *testing.T) {
 	shellOps := ops.NewShellOperations(ops.NewPathScope(projectDir, nil))
 
 	tests := []struct {
-		name             string
-		command          string
-		expectNormalized string
-		expectOutput     string
+		name         string
+		command      string
+		expectOutput string
 	}{
 		{
-			name:             "newline between commands becomes &&",
-			command:          "echo first\necho second",
-			expectNormalized: "echo first && echo second",
-			expectOutput:     "first\nsecond\n",
+			name:         "two commands separated by newline",
+			command:      "echo first\necho second",
+			expectOutput: "first\nsecond\n",
 		},
 		{
-			name:             "multiple newlines collapsed",
-			command:          "echo a\n\n\necho b",
-			expectNormalized: "echo a && echo b",
-			expectOutput:     "a\nb\n",
+			name:         "multiple blank lines between commands",
+			command:      "echo a\n\n\necho b",
+			expectOutput: "a\nb\n",
 		},
 		{
-			name:             "no newlines left unchanged",
-			command:          "echo hello",
-			expectNormalized: "echo hello",
-			expectOutput:     "hello\n",
+			name:         "single command",
+			command:      "echo hello",
+			expectOutput: "hello\n",
 		},
 		{
-			name:             "trailing newline stripped",
-			command:          "echo hello\n",
-			expectNormalized: "echo hello",
-			expectOutput:     "hello\n",
+			name:         "trailing newline",
+			command:      "echo hello\n",
+			expectOutput: "hello\n",
+		},
+		{
+			name:         "multiline for loop",
+			command:      "for i in 1 2 3; do\necho $i\ndone",
+			expectOutput: "1\n2\n3\n",
+		},
+		{
+			name:         "multiline if block",
+			command:      "if true; then\necho yes\nfi",
+			expectOutput: "yes\n",
 		},
 	}
 
@@ -245,12 +251,6 @@ func TestNewlineNormalization(t *testing.T) {
 
 			resultMap := result.(map[string]any)
 
-			// The returned command should be the normalized version
-			if got := resultMap["command"].(string); got != tt.expectNormalized {
-				t.Errorf("command = %q, want %q", got, tt.expectNormalized)
-			}
-
-			// Output should reflect both commands running
 			if got := resultMap["stdout"].(string); got != tt.expectOutput {
 				t.Errorf("stdout = %q, want %q", got, tt.expectOutput)
 			}
@@ -258,8 +258,9 @@ func TestNewlineNormalization(t *testing.T) {
 	}
 }
 
-// TestNewlineNormalizationFailFast ensures && semantics: first failure stops execution
-func TestNewlineNormalizationFailFast(t *testing.T) {
+// TestMultilineCommandAllLinesRun ensures that with stdin piping, all lines
+// of a script execute (no automatic && semantics) — standard shell behavior.
+func TestMultilineCommandAllLinesRun(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("Unix-only test")
 	}
@@ -270,7 +271,7 @@ func TestNewlineNormalizationFailFast(t *testing.T) {
 	shellOps := ops.NewShellOperations(ops.NewPathScope(projectDir, nil))
 
 	params := map[string]any{
-		"command": "false\necho should-not-run",
+		"command": "false\necho should-run",
 	}
 
 	result, err := shellOps.Execute(context.Background(), "execute", params)
@@ -280,13 +281,15 @@ func TestNewlineNormalizationFailFast(t *testing.T) {
 
 	resultMap := result.(map[string]any)
 
-	// With && normalization, second command should NOT run
-	if got := resultMap["stdout"].(string); got != "" {
-		t.Errorf("expected no output (first cmd failed), got %q", got)
+	// With stdin piping, both commands run (no automatic &&).
+	// The second command should still execute.
+	if got := resultMap["stdout"].(string); got != "should-run\n" {
+		t.Errorf("stdout = %q, want %q", got, "should-run\n")
 	}
 
-	if resultMap["success"].(bool) {
-		t.Error("expected failure (exit code != 0)")
+	// Overall result reflects the last command's exit code (success).
+	if !resultMap["success"].(bool) {
+		t.Error("expected success=true (second command succeeded)")
 	}
 }
 

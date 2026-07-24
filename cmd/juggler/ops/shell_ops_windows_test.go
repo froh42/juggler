@@ -47,7 +47,7 @@ func TestWindowsShellResolvesAndRuns(t *testing.T) {
 // is exercised regardless of what the host actually has installed.
 func TestShellCmdFrom_NoShellSurfacesActionableError(t *testing.T) {
 	want := errors.New("no POSIX shell available: install WSL or Git for Windows")
-	cmd := shellCmdFrom(context.Background(), winPOSIX{shellErr: want}, "echo hello")
+	cmd := shellCmdFrom(context.Background(), winPOSIX{shellErr: want})
 	if err := cmd.Start(); !errors.Is(err, want) {
 		t.Fatalf("Start() error = %v, want %v", err, want)
 	}

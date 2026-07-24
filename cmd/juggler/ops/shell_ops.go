@@ -549,9 +549,6 @@ func (ops *ShellOperations) startBackground(params map[string]any) (any, error) 
 		return nil, fmt.Errorf("missing command parameter")
 	}
 
-	// Normalize newlines to && — LLMs sometimes use \n to separate commands
-	command = normalizeCommandNewlines(command)
-
 	if err := bestEffortShellSanityCheck(command); err != nil {
 		return nil, fmt.Errorf("invalid command: %w", err)
 	}
@@ -589,7 +586,8 @@ func (ops *ShellOperations) startBackground(params map[string]any) (any, error) 
 		defer cancel()
 
 		// Build command
-		cmd := newShellCmd(ctx, command)
+		cmd := newShellCmd(ctx)
+		cmd.Stdin = strings.NewReader(command)
 		setProcGroup(cmd)
 		cmd.Dir = ops.scope.Root()
 
@@ -701,7 +699,7 @@ func (ops *ShellOperations) startBackground(params map[string]any) (any, error) 
 // Two execution modes:
 //
 //  1. Shell command: params["command"] = "ls -la"
-//     Runs via: sh -c "command"
+//     Runs via: sh (code passed to stdin)
 //
 //  2. Python code: params["code"] = "print('hello')"
 //     Runs via: python3 - (code passed to stdin)
@@ -719,10 +717,6 @@ func (ops *ShellOperations) execute(ctx context.Context, params map[string]any) 
 	if !ok {
 		return nil, fmt.Errorf("missing 'command' or 'code' parameter")
 	}
-
-	// Normalize newlines to && — LLMs sometimes use \n to separate commands
-	// in JSON, which works with sh -c but displays poorly and loses fail-fast semantics.
-	command = normalizeCommandNewlines(command)
 
 	if err := bestEffortShellSanityCheck(command); err != nil {
 		return nil, fmt.Errorf("invalid command: %w", err)
@@ -748,7 +742,8 @@ func (ops *ShellOperations) execute(ctx context.Context, params map[string]any) 
 	defer cancel()
 
 	// Execute command in a POSIX shell (sh on Unix, WSL sh on Windows).
-	cmd := newShellCmd(execCtx, command)
+	cmd := newShellCmd(execCtx)
+	cmd.Stdin = strings.NewReader(command)
 	// Set process group so we can kill all child processes on timeout (Unix only)
 	setProcGroup(cmd)
 	cmd.Dir = workingDir
@@ -906,7 +901,8 @@ func (ops *ShellOperations) ExecuteStreaming(
 	defer cancel()
 
 	// Build command
-	cmd := newShellCmd(ctx, command)
+	cmd := newShellCmd(ctx)
+	cmd.Stdin = strings.NewReader(command)
 	setProcGroup(cmd)
 	cmd.Dir = workingDir
 
@@ -1103,25 +1099,6 @@ func (ops *ShellOperations) ExecuteStreaming(
 			ExitCode: exitCode,
 		}
 	}
-}
-
-// normalizeCommandNewlines replaces bare newlines used as command separators
-// with " && " for consistent display/logging and fail-fast semantics.
-// Empty lines are dropped; commands without newlines pass through unchanged.
-func normalizeCommandNewlines(command string) string {
-	if !strings.Contains(command, "\n") {
-		return command
-	}
-
-	lines := strings.Split(command, "\n")
-	var nonEmpty []string
-	for _, line := range lines {
-		trimmed := strings.TrimSpace(line)
-		if trimmed != "" {
-			nonEmpty = append(nonEmpty, trimmed)
-		}
-	}
-	return strings.Join(nonEmpty, " && ")
 }
 
 // bestEffortShellSanityCheck rejects empty / oversized commands and a tiny
